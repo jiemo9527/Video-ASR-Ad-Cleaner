@@ -73,7 +73,7 @@ app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('SCANNER_DATABASE_URI', '
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db.init_app(app)
 
-APP_VERSION = os.environ.get('APP_VERSION', 'v20261113')
+APP_VERSION = os.environ.get('APP_VERSION', 'v20261126')
 
 login_manager = LoginManager(app)
 login_manager.login_view = 'login'
@@ -1549,6 +1549,8 @@ def load_disk_guard_state():
     if not isinstance(data, dict):
         data = {}
     with disk_guard_lock:
+        if disk_guard_state['loaded']:
+            return  # 并发加载时别人已加载并可能已更新，不用旧值覆盖
         disk_guard_state['engaged'] = bool(data.get('engaged'))
         disk_guard_state['paused'] = [str(g) for g in data.get('paused') or [] if g]
         disk_guard_state['downloading'] = [str(g) for g in data.get('downloading') or [] if g]
@@ -1771,7 +1773,9 @@ def load_manual_pause_state():
     except (TypeError, ValueError):
         pause_all = 0.0
     with manual_pause_lock:
-        manual_pause_state.update({'loaded': True, 'gids': gids, 'all': pause_all})
+        # 并发首次加载时，先完成的线程可能已记录了新暂停，不能用库里的旧值覆盖
+        if not manual_pause_state['loaded']:
+            manual_pause_state.update({'loaded': True, 'gids': gids, 'all': pause_all})
 
 
 def save_manual_pause_state():
@@ -3159,14 +3163,17 @@ DOWNLOADER_TASK_FIELDS = [
     'connections', 'numSeeders', 'errorCode', 'errorMessage', 'dir', 'bittorrent',
     'infoHash', 'followedBy', 'belongsTo',
 ]
+# Rows shown per waiting/stopped list. Aria2 only keeps `max-download-result`
+# stopped records (default 1000), so the bundled aria2.conf raises it to match.
+DOWNLOADER_LIST_LIMIT = 5000
 DOWNLOADER_LIST_CALLS = {
     'active': lambda: ('aria2.tellActive', [DOWNLOADER_TASK_FIELDS]),
-    'waiting': lambda: ('aria2.tellWaiting', [0, 1000, DOWNLOADER_TASK_FIELDS]),
-    'stopped': lambda: ('aria2.tellStopped', [0, 1000, DOWNLOADER_TASK_FIELDS]),
+    'waiting': lambda: ('aria2.tellWaiting', [0, DOWNLOADER_LIST_LIMIT, DOWNLOADER_TASK_FIELDS]),
+    'stopped': lambda: ('aria2.tellStopped', [0, DOWNLOADER_LIST_LIMIT, DOWNLOADER_TASK_FIELDS]),
 }
 # Reading `files` costs Aria2 ~2ms per task (hundreds of mirror URIs), so list rows
 # reuse a per-GID summary of the first file; it is only fetched for unseen GIDs.
-DOWNLOADER_FILE_CACHE_MAX = 5000
+DOWNLOADER_FILE_CACHE_MAX = 20000
 downloader_file_cache = {}
 downloader_file_cache_lock = threading.Lock()
 
@@ -3433,7 +3440,7 @@ ARIA2_REMOVE_FILE_STATUSES = ARIA2_REMOVE_RUNNING_STATUSES + ('error', 'removed'
 ARIA2_FOREIGN_FILE_ERROR_CODES = ('11', '12', '13')
 ARIA2_REMOVE_STATUS_KEYS = ['gid', 'status', 'dir', 'files', 'bittorrent',
                             'totalLength', 'completedLength', 'errorCode']
-ARIA2_REMOVE_MAX_GIDS = 1000
+ARIA2_REMOVE_MAX_GIDS = 5000
 
 
 def path_strictly_inside(path, root):
@@ -3574,7 +3581,7 @@ def remove_aria2_downloads(gids):
     if any(entry.get('status') not in ARIA2_REMOVE_RUNNING_STATUSES for entry in entries.values()):
         try:
             live = list(call_aria2_rpc('aria2.tellActive', [['gid', 'files']]) or [])
-            live += call_aria2_rpc('aria2.tellWaiting', [0, 1000, ['gid', 'files']]) or []
+            live += list_aria2_waiting(['gid', 'files'])
         except RuntimeError as e:
             live = None
             live_error = str(e)
