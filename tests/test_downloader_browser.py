@@ -502,10 +502,50 @@ class DownloaderBrowserTests(unittest.TestCase):
         self.assertEqual(moved, ['w4', 'w2'])
         self.assertEqual([t['gid'] for t in self.fake.tasks if t['status'] in ('waiting', 'paused')],
                          ['w2', 'w4', 'w5', 'w1', 'w3'])
-        # 非默认排序下搜索结果仍不显示置顶
-        page.locator('.sdl-sort').select_option('name')
-        page.wait_for_timeout(200)
-        self.assertEqual(page.locator('.sdl-item [title="置顶"]').count(), 0)
+
+    def test_waiting_queue_top_is_available_under_every_sort(self):
+        self.fake.tasks.append(make_task('w2', 'Zulu.Waiting.mkv', 'waiting', GB, 0))
+        self.fake.tasks.append(make_task('w3', 'Alpha.Waiting.mkv', 'waiting', GB, 0))
+        page = self.open()
+        page.locator('.sdl-list-btn').nth(1).click()
+        rows = self.items(page)
+        page.wait_for_function("document.querySelectorAll('.sdl-item').length === 3")
+        sort = page.get_by_role('combobox', name='排序')
+        for key in ('default', 'name', 'size', 'progress', 'speed', 'remain'):
+            sort.select_option(key)
+            self.assertEqual(rows.locator('[title="置顶"]').count(), 3, key)
+        sort.select_option('name')
+        rows.filter(has_text='Zulu.Waiting').locator('[title="置顶"]').click()
+        page.wait_for_function("document.querySelector('#liveToast .toast-body').textContent.includes('已置顶')", timeout=5000)
+        self.assertEqual(sort.input_value(), 'name')
+        self.assertIn('Alpha.Waiting', rows.first.inner_text())
+        sort.select_option('default')
+        page.wait_for_function("document.querySelector('.sdl-item .sdl-name').textContent.includes('Zulu.Waiting')")
+        self.assertEqual([p for m, p in self.fake.calls if m == 'aria2.changePosition'], [['w2', 0, 'POS_SET']])
+
+    def test_waiting_queue_batch_top_uses_queue_order_under_display_sort(self):
+        for gid, name in (('w2', 'Show.Zulu.mkv'), ('w3', 'Movie.X.mkv'), ('w4', 'Show.Alpha.mkv')):
+            self.fake.tasks.append(make_task(gid, name, 'waiting', GB, 0))
+        page = self.open()
+        page.locator('.sdl-list-btn').nth(1).click()
+        rows = self.items(page)
+        rows.filter(has_text='Movie.X').locator('.sdl-item-check').check()
+        sort = page.get_by_role('combobox', name='排序')
+        sort.select_option('name')
+        page.get_by_role('searchbox', name='搜索下载任务').fill('show.')
+        self.assertIn('Show.Alpha', rows.first.inner_text())
+        for name in ('Show.Alpha', 'Show.Zulu'):
+            rows.filter(has_text=name).locator('.sdl-item-check').check()
+        button = page.locator('.sdl-batch [title="批量置顶"]')
+        self.assertTrue(button.is_visible())
+        button.click()
+        page.wait_for_function("document.querySelector('.sdl-item.selected') === null")
+        self.assertEqual(sort.input_value(), 'name')
+        self.assertIn('Show.Alpha', rows.first.inner_text())
+        self.assertEqual([p for m, p in self.fake.calls if m == 'aria2.changePosition'],
+                         [['w4', 0, 'POS_SET'], ['w2', 0, 'POS_SET']])
+        self.assertEqual([t['gid'] for t in self.fake.by_status('waiting', 'paused')],
+                         ['w2', 'w4', 'w1', 'w3'])
 
     def test_stopped_list_retry_all_failed_then_removes_records(self):
         self.fake.tasks.append(make_task('e2', 'Broken.Two.mkv', 'error', GB, 0, errorCode='1'))

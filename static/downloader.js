@@ -417,8 +417,8 @@
                 if (this.prefs.density !== 'auto') return this.prefs.density;
                 return this.isMobile ? 'compact' : 'comfortable';
             },
-            // 置顶只在等待列表、默认排序时可用；搜索只过滤不改变队列顺序，筛选结果同样可置顶
-            canReorder: function () { return this.list === 'waiting' && this.prefs.sort === 'default'; },
+            // 置顶修改 Aria2 队列顺序，与列表显示排序无关
+            canReorder: function () { return this.list === 'waiting'; },
             headerLines: function () {
                 var lines = this.form.headers.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
                 var cookie = this.form.cookie.replace(/^cookie\s*:\s*/i, '').trim();
@@ -686,9 +686,10 @@
             // 只处理当前可见（含搜索筛选后）的选中任务，搜索隐藏的旧选择不会被移动
             batchTop: function () {
                 var self = this;
-                var sel = this.visible.map(function (t) { return t.gid; }).filter(function (g) { return self.selected[g]; });
+                var selectedGids = new Set(this.selectedTasks.map(function (t) { return t.gid; }));
+                var sel = this.tasks.map(function (t) { return t.gid; }).filter(function (g) { return selectedGids.has(g); });
                 if (!sel.length) return;
-                sel.slice().reverse().reduce(function (chain, g) {
+                sel.reverse().reduce(function (chain, g) {
                     return chain.then(function () { return self.rpc('aria2.changePosition', [g, 0, 'POS_SET']); });
                 }, Promise.resolve()).then(function () {
                     self.notify('已置顶 ' + sel.length + ' 项');

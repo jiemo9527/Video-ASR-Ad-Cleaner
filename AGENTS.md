@@ -35,6 +35,7 @@ Flask + SQLAlchemy 媒体检测、清理与上传面板，连接 Aria2、ffmpeg/
 
 ## 下载、安全和持久化
 - `/api/aria2/jsonrpc` 是登录保护的同源代理，RPC secret 留服务端。外部 `/jsonrpc`（兼容 `/aria2/jsonrpc`）由 Nginx 直连 Aria2、用原 secret，不依赖 Scanner 登录/Trigger token。
+- 等待列表所有排序都支持单项和批量置顶；只改 Aria2 队列、不切换显示排序，批量仅移动可见选中项并保留原队列相对顺序。
 - 列表不拉完整 files，详情再读。新建目录默认 scan_path。下载 UI 删除走 `/api/aria2/remove`：下载中/等待/暂停/出错/已移除任务停下后删除 scan_path 内未完成残留（凭 .aria2 判定，含 BT 根目录与空目录），已完成/做种文件、被其他活动任务占用的路径、错误码 11/12/13 的路径保留；不依赖 on-download-stop（暂停任务 forceRemove 不触发）。清已完成/全部结果只删记录、需确认。
 - 重命名运行中单文件不能只改 out：暂停→验证并改媒体/.aria2 名→changeOption→恢复；失败回滚，原暂停状态和队列槽顺序保留。
 - 无进度自动暂停释放槽、本身不恢复；完成/做种排除。空闲自动开始（download_idle_resume，默认开）仅在无下载中/等待中时先按队列开始全部暂停任务，再用原链接和选项重试失败的非 BT 任务（跳过无链接及丢弃后缀，保留实际文件名，持久化重试目标 GID 防重复，重建成功才删原失败记录），优先级最低：磁盘保护生效、改名进行中不动作，经代理手动暂停 10 分钟内不动（sys_download_manual_pause 持久化）。磁盘保护始终启用，不加禁用开关：不足停 active/waiting、阻止恢复，空间恢复仅恢复它停的任务；sys_disk_guard 持久化，拒绝设置写入且不进备份恢复。
