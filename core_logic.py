@@ -939,6 +939,45 @@ class ScannerCore:
         except:
             return 0
 
+    def get_audio_scan_duration(self, path, audio_map):
+        """Use the selected audio stream, not subtitle-inflated container duration."""
+        selector = audio_map.split(':', 1)[1]
+        res = self.run_cmd([
+            'ffprobe', '-v', 'error', '-select_streams', selector,
+            '-show_entries', 'stream=duration:stream_tags=DURATION', '-of', 'json', path
+        ], timeout=30)
+
+        def stream_duration(result):
+            if not result or result.returncode != 0:
+                return 0
+            try:
+                streams = json.loads(result.stdout).get('streams', [])
+            except (ValueError, TypeError, AttributeError):
+                return 0
+            for stream in streams:
+                for value in (stream.get('duration'), (stream.get('tags') or {}).get('DURATION')):
+                    try:
+                        seconds = 0.0
+                        for part in str(value).split(':'):
+                            seconds = seconds * 60 + float(part)
+                        if math.isfinite(seconds) and seconds > 0:
+                            return seconds
+                    except (TypeError, ValueError):
+                        continue
+            return 0
+
+        duration = stream_duration(res)
+        if not duration:
+            duration = stream_duration(self.run_cmd([
+                'ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                '-show_entries', 'stream=duration:stream_tags=DURATION', '-of', 'json', path
+            ], timeout=30))
+        if not duration:
+            duration = self.get_media_duration(path)
+        if not math.isfinite(duration) or duration <= 0:
+            raise RuntimeError('无法获取有效音频检测时长')
+        return duration
+
     def verify_integrity(self, path):
         if not os.path.exists(path) or os.path.getsize(path) < 1024: return False
         return self.get_media_duration(path) > 0
@@ -1809,8 +1848,13 @@ class ScannerCore:
             flush_child_logs()
 
     def scan_audio_cloud_fallback_local(self, file_path, duration, task_id, audio_map, audio_keywords, enable_local,
-                                        config, passed_segments=None, checkpoint_cb=None):
+                                        config, passed_segments=None, checkpoint_cb=None, audio_plan_cb=None):
         tasks = self.build_audio_scan_tasks(duration, config)
+        if audio_plan_cb:
+            stat = os.stat(file_path)
+            plan = {'path': os.path.abspath(file_path), 'size': stat.st_size,
+                    'mtime_ns': stat.st_mtime_ns, 'audio_map': audio_map, 'tasks': tasks}
+            passed_segments = audio_plan_cb(plan)
         segment_len = self.get_audio_segment_len(config)
         max_segments = self.get_audio_max_segments(config)
         dynamic_sample = config.get('audio_double_sample') is True or str(config.get('audio_double_sample')).lower() == 'true'
@@ -1868,7 +1912,7 @@ class ScannerCore:
             self.local_inference_session_token = previous_local_token
 
     def process_file(self, file_path, config, keywords_config, passed_segments=None, checkpoint_cb=None,
-                     rename_cb=None):
+                     rename_cb=None, audio_plan_cb=None):
         if self._stopped: return {"status": "cancelled"}
         try:
             if config.get('direct_upload'):
@@ -1901,18 +1945,17 @@ class ScannerCore:
                 self.drop_caches();
                 self.log("🔍 准备音频检测...");
                 self.prog_cb(40, "准备音频检测", "")
-                d_res = self.run_cmd(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of',
-                                      'default=noprint_wrappers=1:nokey=1', current_path])
-                duration = float(d_res.stdout) if d_res and d_res.stdout else 0
+                map_arg = self.get_smart_audio_map(current_path)
+                duration = self.get_audio_scan_duration(current_path, map_arg)
                 if duration > 0:
-                    map_arg = self.get_smart_audio_map(current_path)
                     hit, reason = self.scan_audio_cloud_fallback_local(
                         current_path, duration, self.task_id, map_arg,
                         keywords_config.get('audio', []),
                         config.get('enable_local_model', True),
                         config,
                         passed_segments=passed_segments,
-                        checkpoint_cb=checkpoint_cb
+                        checkpoint_cb=checkpoint_cb,
+                        audio_plan_cb=audio_plan_cb
                     )
 
                     if self._stopped:

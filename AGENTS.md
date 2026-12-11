@@ -25,7 +25,7 @@ Flask + SQLAlchemy 媒体检测、清理与上传面板，连接 Aria2、ffmpeg/
 - 关键词用 find_keywords/normalize_scan_text 处理零宽字符；广告词来自关键词表，不硬编码或加语言白名单。轨 language 保留，title 仅清理命中及相邻分隔符。
 - 字幕一次批量导出，不恢复逐轨全文件扫描。仅按正文的 cue/Dialogue 事件匹配、删完整命中事件；事件内拼多行，不跨事件拼。检测/清理共用 subtitle_event_scan_text。
 - 清理命中事件而非整轨，清空正文才删轨；图像字幕不 OCR/不修改，轨标题不是删轨证据。remux 保留轨序、所有流显式 metadata 映射、default/forced；MP4/MOV 清理字幕为 mov_text。
-- 视频抽样叫“段”，云上传拆分叫“块”。默认 audio_segment_len=360s、audio_max_segments=8；动态规划和非动态尾/中/头规则见参考文档，不恢复 legacy 分段 UI。
+- 视频抽样叫“段”，云上传拆分叫“块”。抽样时长优先取所选音轨 duration/DURATION，缺失再取视频轨，最后才取容器时长；不能因字幕尾部撑长容器而越界抽样。断点按源路径/大小/mtime、音轨及抽样范围绑定；旧记录无计划或计划变化须清空通过断点。默认 audio_segment_len=360s、audio_max_segments=8；动态规划和非动态尾/中/头规则见参考文档，不恢复 legacy 分段 UI。
 - 云 ASR 有全局和每 key 限额，有效容量取较小值；云/本地槽优先较早音频任务。同任务分段可并发、乱序；普通失败不打断已排兄弟段，dirty 才立即停余段。
 - 子线程仅排内存日志，父 worker 在 Flask context 写日志/checkpoint/进度。通过段 _passed/_audio_segments 保存后重试跳过，失败段保留状态。
 - detect_retry_limit 是首次之后的重试数；耗尽云重试前禁本地 fallback，之后尊重 enable_local_model。云关时可直接本地，两者皆关明确失败不循环排队。

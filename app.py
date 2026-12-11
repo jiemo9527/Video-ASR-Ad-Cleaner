@@ -73,7 +73,7 @@ app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('SCANNER_DATABASE_URI', '
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db.init_app(app)
 
-APP_VERSION = os.environ.get('APP_VERSION', 'v20261126')
+APP_VERSION = os.environ.get('APP_VERSION', 'v20261211')
 
 login_manager = LoginManager(app)
 login_manager.login_view = 'login'
@@ -436,6 +436,26 @@ def get_final_config(overrides_json=None):
         except:
             pass
     return final_conf
+
+
+def prepare_audio_scan_plan(task, plan):
+    """Only reuse checkpoints from the same source, audio map and sample ranges."""
+    ov = get_task_overrides(task)
+    if ov.get('_audio_scan_plan') != plan:
+        for key in ('_passed', '_passed_file', '_audio_segments', '_audio_segments_file'):
+            ov.pop(key, None)
+        ov['_audio_scan_plan'] = plan
+        set_task_overrides(task, ov)
+        if not safe_db_commit('audio scan plan'):
+            raise RuntimeError('保存音频抽样计划失败')
+        return []
+    passed = ov.get('_passed', [])
+    states = ov.get('_audio_segments', {})
+    passed = set(passed if isinstance(passed, list) else [])
+    if isinstance(states, dict):
+        passed.update(name for name, state in states.items()
+                      if isinstance(state, dict) and state.get('status') == 'passed')
+    return sorted(passed)
 
 
 def get_runtime_cloud_asr_config(overrides_json=None):
@@ -2357,7 +2377,8 @@ def detection_worker():
                         current_process_path, final_settings, keywords_config,
                         passed_segments=passed_segments,
                         checkpoint_cb=save_checkpoint,
-                        rename_cb=update_filepath
+                        rename_cb=update_filepath,
+                        audio_plan_cb=lambda plan: prepare_audio_scan_plan(Task.query.get(task_id), plan)
                     )
 
                     if res['status'] == 'cancelled' or core._stopped:

@@ -292,6 +292,7 @@ Implemented in `ScannerCore.scan_audio_cloud_fallback_local()`.
 
 Segment planning:
 
+- Sampling duration uses the selected audio stream's numeric `duration` or Matroska `DURATION` tag, then the first video stream, and only finally the container duration when neither stream reports one. Invalid/nonpositive duration fails detection rather than silently passing audio. A late subtitle event must not stretch the audio sampling timeline.
 - Dynamic mode uses `audio_segment_len` as `L` and `audio_max_segments` as the cap. With defaults, `L = 360s` and max samples is `8`.
 - If duration is `<= 3L`, dynamic mode scans one full segment named `01全片`.
 - If duration is `> 3L`, dynamic mode scans evenly spaced samples in this order: `01片头`, `02片尾`, then `03抽样` onward.
@@ -306,7 +307,7 @@ Segment scheduling:
 - Pending audio segments for the same task run concurrently up to available ASR capacity. With cloud ASR enabled, same-task segment workers are capped by the effective cloud limit (`min(cloud_asr_concurrency, key count x cloud_asr_per_key_concurrency)`); with cloud disabled, they are capped by `local_model_concurrency`.
 - Local GGUF slots use the same task-priority semantics as cloud slots: earlier audio tasks with waiting local fallback requests get priority for newly freed local inference slots.
 - Cloud ASR slots are task-prioritized. A task that entered audio detection earlier gets priority for newly freed API slots while it has waiting segment requests; later video tasks only use slots that are not currently needed by earlier audio tasks.
-- Segment completion can be out of order. Each passed segment is checkpointed by name and logged as a green light; the task only succeeds after every planned segment is green.
+- Segment completion can be out of order. Each passed segment is checkpointed by name and logged as a green light; the task only succeeds after every planned segment is green. `_audio_scan_plan` binds these names to source path/size/mtime, selected audio map, and exact sample ranges. The parent worker persists a changed plan and clears `_passed`/`_audio_segments` before scheduling; legacy checkpoints without a plan are rescanned once, while unchanged plans retain retry progress.
 - A failed segment should not interrupt other already scheduled segments from the same task. Let siblings finish and checkpoint green segments, then retry the failed segment on the next task retry. Only dirty keyword hits should stop remaining segments immediately.
 - Child segment workers must not write DB logs or checkpoints directly. They queue logs in memory; the parent detection worker flushes logs, saves `_passed` and `_audio_segments`, and updates progress from the Flask app context.
 
