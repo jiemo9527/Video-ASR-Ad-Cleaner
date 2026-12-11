@@ -118,9 +118,17 @@ if [ -n "${TUNNEL_TOKEN:-}" ]; then
     (umask 077; printf '%s\n' "$TUNNEL_TOKEN" > "$STATE/tunnel.token")
 fi
 if [ -s "$STATE/tunnel.token" ] && [ ! -x "$DIR/bin/cloudflared" ]; then
-    fetch "$DIR/bin/cloudflared" "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$ARCH" \
+    # Pin both supported architectures to a reviewed release and verify before promotion.
+    cloudflared_version=2026.12.0
+    case "$ARCH" in
+        amd64) cloudflared_sha256=55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef ;;
+        arm64) cloudflared_sha256=113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373 ;;
+    esac
+    fetch "$WORK/cloudflared" "https://github.com/cloudflare/cloudflared/releases/download/$cloudflared_version/cloudflared-linux-$ARCH" \
         || die "cloudflared 下载失败。"
-    chmod 755 "$DIR/bin/cloudflared"
+    printf '%s  %s\n' "$cloudflared_sha256" "$WORK/cloudflared" | sha256sum -c - \
+        || die "cloudflared SHA-256 校验失败。"
+    install -m 755 "$WORK/cloudflared" "$DIR/bin/cloudflared" || die "cloudflared 安装失败。"
 fi
 if [ -n "${SSH_AUTHORIZED_KEY:-}" ]; then
     touch "$STATE/authorized_keys" && chmod 600 "$STATE/authorized_keys"
