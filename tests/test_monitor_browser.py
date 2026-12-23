@@ -1,4 +1,4 @@
-"""Optional real-browser integration against four local Scanner origins; Aria2 is a fixture."""
+"""Optional real-browser integration against three local Scanner origins; Aria2 is a fixture."""
 import os,sys,threading,tempfile,json
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -14,12 +14,12 @@ from database import db, User, Task
 from werkzeug.security import generate_password_hash
 from werkzeug.serving import make_server
 PAGE=Path(os.environ['SCANNER_TEST_OVERVIEW_HTML'])
-servers=[make_server('127.0.0.1',0,scanner.app,threaded=True) for _ in range(4)]
+servers=[make_server('127.0.0.1',0,scanner.app,threaded=True) for _ in range(3)]
 urls=['http://127.0.0.1:'+str(s.server_port) for s in servers]
 class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   txt=PAGE.read_text(encoding='utf-8')
-  for old,new in zip(['https://nodenc.jiemo.de:5001','https://nodehd.jiemo.de:5001','https://scanner.jiemo.de','https://scanner2.jiemo.de'],urls):txt=txt.replace(old,new)
+  for old,new in zip(['https://nodenc.jiemo.de:5001','https://nodehd.jiemo.de:5001','https://scanner.jiemo.de'],urls):txt=txt.replace(old,new)
   self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.end_headers();self.wfile.write(txt.encode())
  def log_message(self,*args):pass
 panel=ThreadingHTTPServer(('127.0.0.1',0),Handler)
@@ -51,7 +51,7 @@ try:
   ctx=browser.new_context(viewport={'width':1440,'height':1100})
   page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
   page.goto(origin+'/spd')
-  assert page.locator('.node').count()==4,'Missing four-node overview'
+  assert page.locator('.node').count()==3,'Missing three-node overview'
   assert page.locator('.links a[target="_blank"]').count()==0, 'Open-node links must stay in the current tab'
   def assert_open_node_size():
    for link in page.locator('.links a').all():
@@ -80,23 +80,23 @@ try:
   assert card.locator('.stage .bad').count()==3
   assert 'upload.mkv' not in card.inner_text()
   assert 'ETA' not in card.inner_text()
-  for node in ('hd','gb1','gb2'):
+  for node in ('hd','gb1'):
    with page.expect_popup():page.locator(f'[data-node="{node}"] button').first.click()
    page.locator(f'[data-node="{node}"].online').wait_for(timeout=15000)
-  assert page.locator('.node.online').count()==4
-  print('PASS: login popup, reuse first-party login, four independent grants, real CORS fetch, grouped twelve summary metrics')
+  assert page.locator('.node.online').count()==3
+  print('PASS: login popup, reuse first-party login, three independent grants, real CORS fetch, grouped twelve summary metrics')
   # Refresh must restore all grants without opening any login windows.
   popup_events=[]
   page.on('popup', lambda popup: popup_events.append(popup))
   page.reload()
-  page.wait_for_function("document.querySelectorAll('.node.online').length === 4", timeout=10000)
+  page.wait_for_function("document.querySelectorAll('.node.online').length === 3", timeout=10000)
   assert not popup_events, 'Refresh must not prompt for login again'
   grants=page.evaluate("JSON.parse(localStorage.getItem('scanner.monitorGrants.v1'))")
-  assert len(grants)==4
+  assert len(grants)==3
   assert all(set(g)=={'origin','token','expiresAt'} for g in grants.values())
   assert page.evaluate('sessionStorage.length')==0
-  print('PASS: refresh restores four scoped grants, no login popup or stored credentials')
-  # Desktop: all four online nodes plus page chrome fit in one screen without scrolling.
+  print('PASS: refresh restores three scoped grants, no login popup or stored credentials')
+  # Desktop: all three online nodes plus page chrome fit in one screen without scrolling.
   for w,h in ((1920,940),(1440,800),(1366,680)):
    page.set_viewport_size({'width':w,'height':h})
    page.wait_for_timeout(50)
@@ -105,7 +105,7 @@ try:
   page.set_viewport_size({'width':1440,'height':800})
   assert_open_node_size()
   assert page.locator('.foot > div').is_visible(), 'Desktop authorization notice must remain visible'
-  print('PASS: four nodes fit one desktop screen at 1920x940, 1440x800, 1366x680')
+  print('PASS: three nodes fit one desktop screen at 1920x940, 1440x800, 1366x680')
   page.screenshot(path=str(Path(tempfile.gettempdir())/'panel-desktop.png'),full_page=True)
   # Mobile: all twelve metrics per node remain readable within a single screen.
   for w,h in ((320,640),(360,640),(375,667),(390,844),(412,915)):
@@ -118,7 +118,7 @@ try:
     for value in card.locator('.metric-value').all():
      box=value.bounding_box()
      assert box['y']>=0 and box['y']+box['height']<=h, ('offscreen metric',w,h,box)
-   print(f'PASS: all four nodes and 48 metrics fit {w}x{h} without scrolling')
+   print(f'PASS: all three nodes and 36 metrics fit {w}x{h} without scrolling')
   page.emulate_media(color_scheme='dark')
   page.set_viewport_size({'width':360,'height':640})
   assert page.evaluate('document.documentElement.scrollHeight <= innerHeight')
@@ -129,23 +129,23 @@ try:
   # Invalidate one grant only; other nodes keep showing data.
   page.route(urls[1]+'/api/monitor/snapshot',lambda route:route.fulfill(status=401,headers={'Access-Control-Allow-Origin':origin},json={'code':401}))
   page.locator('#refresh').click();page.locator('[data-node="hd"].expired').wait_for(timeout=15000)
-  assert page.locator('.node.online').count()==3
+  assert page.locator('.node.online').count()==2
   assert page.locator('[data-node="hd"] .task').count()==0
   # Authorization errors, disconnected popup and offline are distinct.
   page.route(urls[2]+'/api/monitor/snapshot',lambda route:route.abort())
   page.locator('#refresh').click();page.locator('[data-node="gb1"].offline').wait_for(timeout=15000)
   assert page.locator('[data-node="gb1"].stale').count()==1
   assert page.locator('[data-node="gb1"] .metric-value').all_text_contents()==['—']*12
-  page.locator('[data-node="gb2"] button',has_text='断开').click()
-  assert page.locator('[data-node="gb2"].login').count()==1
+  page.locator('[data-node="gb1"] button',has_text='断开').click()
+  assert page.locator('[data-node="gb1"].login').count()==1
   assert 'hd' not in page.evaluate("JSON.parse(localStorage.getItem('scanner.monitorGrants.v1'))")
-  assert 'gb2' not in page.evaluate("JSON.parse(localStorage.getItem('scanner.monitorGrants.v1'))")
+  assert 'gb1' not in page.evaluate("JSON.parse(localStorage.getItem('scanner.monitorGrants.v1'))")
   # A newly opened page uses the same grants, no authentication popup needed.
   reopened=ctx.new_page()
   reopened.goto(origin+'/spd')
   reopened.locator('[data-node="nc"].online').wait_for(timeout=10000)
   assert reopened.locator('[data-node="hd"].login').count()==1
-  assert reopened.locator('[data-node="gb2"].login').count()==1
+  assert reopened.locator('[data-node="gb1"].login').count()==1
   reopened.close()
   # Legacy saved grants with an elapsed expiry must keep working after removing the TTL.
   page.evaluate("""() => {
@@ -160,15 +160,14 @@ try:
   page.evaluate("""() => {
     const key='scanner.monitorGrants.v1', grants=JSON.parse(localStorage.getItem(key));
     grants.nc.origin='https://wrong.example';
-    grants.gb1.origin='https://wrong.example';
     localStorage.setItem(key,JSON.stringify(grants));
   }""")
   page.reload()
-  assert page.locator('.node.login').count()==4
+  assert page.locator('.node.login').count()==3
   assert page.evaluate("localStorage.getItem('scanner.monitorGrants.v1')") is None
   page.evaluate("localStorage.setItem('scanner.monitorGrants.v1','{broken-json')")
   page.reload()
-  assert page.locator('.node.login').count()==4
+  assert page.locator('.node.login').count()==3
   # Disabled browser storage must still allow login in this page, with an honest warning.
   blocked=ctx.new_page()
   blocked.add_init_script("""for(const method of ['getItem','setItem','removeItem']) {
