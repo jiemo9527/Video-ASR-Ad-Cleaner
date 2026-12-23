@@ -329,6 +329,7 @@ Cloud failure policy:
 - Historical SiliconFlow behavior on netcup: real speech FLAC segments above `60s` once returned empty-body `500`, while `60s` returned `200`. A later direct endpoint test on 2026-07-06 showed `61s`, `90s`, `120s`, and `180s` real samples all returned `200`; keep chunking as a stability fallback unless deliberately retuning.
 - `cloud_asr_max_duration` defaults to `60`. Longer ASR samples are split into overlapping cloud chunks of at most this duration; the current overlap is `2s`, implemented by moving the next chunk start earlier, not by exceeding the max chunk duration. Chinese logs should use `云端切块识别`, `块`, and `每块≤60s`. The sample passes cloud detection only after every chunk succeeds and no chunk hits an audio keyword.
 - `detect_retry_limit` is the number of automatic retries after the first attempt, not total attempts. For example, `detect_retry_limit = 1` means two total attempts and logs should show `第1/2次` then `第2/2次`.
+- A file whose ffprobe succeeds but lists no audio stream fails immediately with `文件无音轨，请更换片源` (`retryable: False`): no segment extraction and no re-queue. A failed probe is not treated as missing audio and keeps the normal retries. The final failure log shows the actual error.
 - For retry attempts before the retry limit, local model fallback is forced off.
 - After cloud retries are exhausted, local fallback follows the user's `enable_local_model` setting.
 - If `enable_cloud_asr` is false, cloud upload is skipped and local GGUF ASR runs immediately when `enable_local_model` is true.

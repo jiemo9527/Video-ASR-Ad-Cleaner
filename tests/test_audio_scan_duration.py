@@ -40,6 +40,36 @@ class AudioScanDurationTests(unittest.TestCase):
         self.assertIs(core.scan_audio_cloud_fallback_local.call_args.kwargs['audio_plan_cb'], plan_cb)
         self.assertAlmostEqual(core.scan_audio_cloud_fallback_local.call_args.args[1], 1452.094)
 
+    def test_missing_audio_track_fails_once_with_clear_reason(self):
+        core = ScannerCore()
+        core.drop_caches = Mock()
+        core.run_cmd = Mock(return_value=subprocess.CompletedProcess([], 0, '{"streams": []}', ''))
+        core.scan_audio_cloud_fallback_local = Mock()
+        with patch('core_logic.os.path.exists', return_value=True):
+            result = core.process_file('episode.mkv', {'check_audio': True}, {})
+        self.assertEqual(result, {'status': 'error', 'msg': '文件无音轨，请更换片源', 'retryable': False})
+        core.scan_audio_cloud_fallback_local.assert_not_called()
+
+    def test_failed_probe_is_not_reported_as_missing_audio(self):
+        core = ScannerCore()
+        for reply in (None, subprocess.CompletedProcess([], 1, '', 'EBML header parsing failed'),
+                      subprocess.CompletedProcess([], 0, 'bad json', '')):
+            with self.subTest(reply=reply):
+                core.run_cmd = Mock(return_value=reply)
+                self.assertEqual(core.get_smart_audio_map('episode.mkv'), '0:a:0')
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'ffmpeg not installed')
+    def test_real_mkv_without_audio_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = os.path.join(tmp, 'silent.mkv')
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=d=2:s=64x64',
+                            '-c:v', 'mpeg4', '-y', media], check=True, timeout=30)
+            core = ScannerCore()
+            core.drop_caches = Mock()
+            result = core.process_file(media, {'check_audio': True}, {})
+        self.assertEqual(result['msg'], '文件无音轨，请更换片源')
+        self.assertFalse(result['retryable'])
+
     def test_changed_plan_does_not_skip_old_same_named_segments(self):
         core = ScannerCore()
         core.run_audio_pending_tasks = Mock(return_value=(False, None))

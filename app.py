@@ -73,7 +73,7 @@ app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('SCANNER_DATABASE_URI', '
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db.init_app(app)
 
-APP_VERSION = os.environ.get('APP_VERSION', 'v20261211')
+APP_VERSION = os.environ.get('APP_VERSION', 'v20261223')
 
 login_manager = LoginManager(app)
 login_manager.login_view = 'login'
@@ -2422,7 +2422,8 @@ def detection_worker():
                             upload_queue.put(task_id)
                     else:
                         err_msg = str(res.get('msg', ''))
-                        if task.retry_count < RETRY_LIMIT and '云端 API 已停用且本地模型未启用' not in err_msg:
+                        if (task.retry_count < RETRY_LIMIT and res.get('retryable', True)
+                                and '云端 API 已停用且本地模型未启用' not in err_msg):
                             task.retry_count += 1
                             task.status = 'pending'
                             db_logger(f"⚠️ 云端异常/超时 -> 重新排队 (尝试 {task.retry_count}/{RETRY_LIMIT})")
@@ -2431,7 +2432,7 @@ def detection_worker():
                         else:
                             task.status = 'error';
                             task.finished_at = datetime.now();
-                            db_logger(f"❌ 最终失败: 本地模型也无法处理 (或未启用)")
+                            db_logger(f"❌ 最终失败: {err_msg or '未知错误'}")
                             if final_settings.get('notify_errors', True): send_task_tg_msg(
                                 core, final_settings, task, f"❌ 任务出错: {task.filename}\n原因: {res.get('msg')}"
                             )

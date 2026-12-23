@@ -178,6 +178,32 @@ class StopThenRequeueTests(unittest.TestCase):
         self.assertEqual(self.drain_upload_queue(), [tid])
         self.assertEqual(task.status, 'pending_upload')
 
+    def run_failing_detection(self, result):
+        calls = []
+
+        def failing_process_file(core, *args, **kwargs):
+            calls.append(1)
+            self.in_audio.set()
+            return dict(result)
+
+        with mock.patch.object(ScannerCore, 'process_file', failing_process_file), \
+                mock.patch.object(scanner, 'send_task_tg_msg') as notify:
+            task = self.wait_status(self.make_task(), ('error',))
+        self.assertEqual(notify.call_count, 1)
+        return task, len(calls)
+
+    def test_non_retryable_error_fails_once_with_real_reason(self):
+        task, calls = self.run_failing_detection(
+            {'status': 'error', 'msg': '文件无音轨，请更换片源', 'retryable': False})
+        self.assertEqual((calls, task.retry_count), (1, 0))
+        self.assertIn('❌ 最终失败: 文件无音轨，请更换片源', task.log)
+        self.assertNotIn('重新排队', task.log)
+
+    def test_ordinary_error_still_uses_all_retries(self):
+        task, calls = self.run_failing_detection({'status': 'error', 'msg': '音频提取失败: 01片头'})
+        self.assertEqual((calls, task.retry_count), (4, 3))
+        self.assertIn('❌ 最终失败: 音频提取失败: 01片头', task.log)
+
 
 if __name__ == '__main__':
     unittest.main()

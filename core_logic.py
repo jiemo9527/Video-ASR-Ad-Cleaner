@@ -916,8 +916,11 @@ class ScannerCore:
         return "\n".join(lines) + "\n", removed
 
     def get_smart_audio_map(self, file_path):
+        """返回检测用音轨映射；探测成功但确无音轨时返回 None，探测失败仍退回 0:a:0。"""
         try:
             streams = self.get_audio_streams(file_path)
+            if streams == []:
+                return None
             if streams:
                 streams = [s for s in streams if self.is_copyable_audio_stream(s)]
                 if streams and 'flac' in streams[0]['codec'] and len(streams) > 1:
@@ -1946,6 +1949,10 @@ class ScannerCore:
                 self.log("🔍 准备音频检测...");
                 self.prog_cb(40, "准备音频检测", "")
                 map_arg = self.get_smart_audio_map(current_path)
+                if map_arg is None:
+                    msg = "文件无音轨，请更换片源"
+                    self.log(f"❌ {msg}")
+                    return {"status": "error", "msg": msg, "retryable": False}
                 duration = self.get_audio_scan_duration(current_path, map_arg)
                 if duration > 0:
                     hit, reason = self.scan_audio_cloud_fallback_local(
