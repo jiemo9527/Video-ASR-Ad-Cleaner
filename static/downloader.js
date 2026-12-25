@@ -195,6 +195,14 @@
     <a v-if="standaloneUrl" :href="standaloneUrl" target="_blank" rel="noopener" class="sdl-open" title="在新标签页单独打开下载器"><i class="bi bi-box-arrow-up-right"></i><span>单独打开</span></a>
   </div>
 
+  <!-- 下载器在控制台切换队列时仍挂载；把共用按钮放到隐藏面板之外。 -->
+  <teleport to="body">
+    <div v-if="longList" class="scanner-jumps">
+      <button type="button" class="btn btn-primary" title="到顶部" aria-label="到顶部" @click="jumpList(false)"><i class="bi bi-arrow-bar-up"></i></button>
+      <button type="button" class="btn btn-primary" title="到底部" aria-label="到底部" @click="jumpList(true)"><i class="bi bi-arrow-bar-down"></i></button>
+    </div>
+  </teleport>
+
   <!-- 新建任务 -->
   <div class="modal fade" ref="newModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down"><div class="modal-content">
@@ -365,7 +373,7 @@
                 detail: null, globalDir: '', globalUserAgent: '', globalConcurrent: 5, limits: {down: 0, up: 0},
                 form: {mode: 'uri', uris: '', files: [], dir: '', split: 0, connections: 0, out: '', userAgent: '', referer: '', cookie: '', headers: ''}, submitting: false,
                 taskOpt: {}, taskOptOrig: {}, taskOptLoaded: false, savingTaskOpt: false, aria2Version: '', retryingAll: false,
-                renameName: '', renaming: false,
+                renameName: '', renaming: false, longList: false,
                 isMobile: !!(window.matchMedia && window.matchMedia(MOBILE_QUERY).matches),
                 settingsForm: {concurrent: 5, down: 0, up: 0, userAgent: ''}, savingSettings: false,
                 prefsForm: Object.assign({}, prefs), prefsImport: '',
@@ -436,6 +444,9 @@
         },
         mounted: function () {
             var self = this;
+            this.listObserver = new ResizeObserver(this.checkListHeight);
+            this.listObserver.observe(document.getElementById('app'));
+            window.addEventListener('resize', this.checkListHeight);
             ['newModal', 'detailModal', 'settingsModal', 'prefsModal'].forEach(function (name) {
                 // 挂到 body，避免被标签页容器的 overflow/层级截断
                 document.body.appendChild(self.$refs[name]);
@@ -454,6 +465,8 @@
             this.schedule();
         },
         beforeUnmount: function () {
+            this.listObserver.disconnect();
+            window.removeEventListener('resize', this.checkListHeight);
             clearTimeout(this.timer);
             if (this.mobileMql) {
                 if (this.mobileMql.removeEventListener) this.mobileMql.removeEventListener('change', this.onMobileChange);
@@ -463,6 +476,13 @@
             Object.keys(this.modals).forEach(function (name) { self.modals[name].dispose(); self.$refs[name] && self.$refs[name].remove(); });
         },
         methods: {
+            checkListHeight: function () {
+                var lists = document.querySelectorAll('#app .queue-table, #app .m-list, #app .sdl-items');
+                this.longList = Array.from(lists).some(function (list) { return list.offsetHeight > window.innerHeight; });
+            },
+            jumpList: function (bottom) {
+                window.scrollTo({top: bottom ? document.documentElement.scrollHeight : 0, behavior: 'instant'});
+            },
             fmtBytes: function (v) { return formatBytes(v); },
             fmtSpeed: function (v) { return formatBytes(v, '/s'); },
             baseName: baseName,

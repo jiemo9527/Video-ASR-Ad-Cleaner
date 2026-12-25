@@ -232,6 +232,37 @@ class DownloaderBrowserTests(unittest.TestCase):
     def items(self, page):
         return page.locator('.sdl-item')
 
+    def test_long_list_jumps(self):
+        self.fake.tasks.extend(make_task(f'b{i}', f'Extra{i}.mkv', 'active', GB, 0) for i in range(30))
+        page = self.open()
+        top = page.get_by_role('button', name='到顶部', exact=True)
+        bottom = page.get_by_role('button', name='到底部', exact=True)
+
+        def jump():
+            page.wait_for_function('document.documentElement.scrollHeight > 2 * innerHeight')
+            bottom.wait_for(state='visible', timeout=3000)
+            bottom.click()
+            page.wait_for_function('scrollY + innerHeight >= document.documentElement.scrollHeight - 1')
+            top.press('Enter')
+            page.wait_for_function('scrollY === 0')
+
+        jump()
+        page.locator('.sdl-search input').fill('beta')
+        bottom.wait_for(state='hidden')
+        self.assertFalse(top.is_visible())
+        tasks = [dict(id=i, filename=f'Task{i}.mkv', status='pending' if i < 40 else 'pending_upload',
+                      progress=0, config={}) for i in range(80)]
+        page.route('**/api/tasks', lambda route: route.fulfill(json=tasks))
+        page.reload()
+        for label, width in [('检测', 1280), ('上传', 375)]:
+            page.set_viewport_size({'width': width, 'height': 820})
+            page.locator('.dashboard-tabs button', has_text=label).click()
+            jump()
+        page.locator('.dashboard-tabs button', has_text='日志').click()
+        top.wait_for(state='hidden')
+        page.goto(self.base + '/downloader')
+        jump()
+
     def test_lists_counts_search_and_sort(self):
         page = self.open()
         self.assertEqual(self.items(page).count(), 2)
